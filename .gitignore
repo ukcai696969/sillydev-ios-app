@@ -1,0 +1,21 @@
+# Xcode / build output
+DerivedData/
+build/
+*.ipa
+*.xcarchive
+xcuserdata/
+*.xcuserstate
+
+# Generated Xcode project (regenerate with: xcodegen generate)
+SillyDev.xcodeproj/
+
+# macOS / Windows
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Secrets — never commit these
+*.p12
+*.mobileprovision
+*.cer
+.env

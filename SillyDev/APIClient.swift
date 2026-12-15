@@ -563,6 +563,31 @@ private struct AccountDTO: Decodable {
         case lastName = "last_name"
     }
 
+    // Tolerant decoding: the live panel may return nulls / omit fields /
+    // send id as a string, none of which should block sign-in.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let intID = try? c.decode(Int.self, forKey: .id) {
+            id = intID
+        } else if let stringID = try? c.decode(String.self, forKey: .id) {
+            id = Int(stringID) ?? 0
+        } else {
+            id = 0
+        }
+        if let boolAdmin = try? c.decode(Bool.self, forKey: .admin) {
+            admin = boolAdmin
+        } else if let intAdmin = try? c.decode(Int.self, forKey: .admin) {
+            admin = intAdmin != 0
+        } else {
+            admin = false
+        }
+        username = (try? c.decodeIfPresent(String.self, forKey: .username)) ?? nil ?? ""
+        email = (try? c.decodeIfPresent(String.self, forKey: .email)) ?? nil ?? ""
+        firstName = (try? c.decodeIfPresent(String.self, forKey: .firstName)) ?? nil ?? ""
+        lastName = (try? c.decodeIfPresent(String.self, forKey: .lastName)) ?? nil ?? ""
+        language = (try? c.decodeIfPresent(String.self, forKey: .language)) ?? nil ?? "en"
+    }
+
     var model: Account {
         Account(id: id, username: username, email: email,
                 firstName: firstName, lastName: lastName,

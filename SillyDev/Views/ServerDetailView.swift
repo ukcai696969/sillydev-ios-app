@@ -326,6 +326,22 @@ struct ServerDetailView: View {
             manageRow(title: "Startup", icon: "play.rectangle.fill", color: .orange) {
                 StartupView(server: server)
             }
+            Divider().overlay(Theme.cardBorder).padding(.leading, 52)
+            manageRow(title: "Subusers", icon: "person.2.fill", color: .pink) {
+                SubusersView(server: server)
+            }
+            Divider().overlay(Theme.cardBorder).padding(.leading, 52)
+            manageRow(title: "Addresses", icon: "network", color: .cyan) {
+                AllocationsView(server: server)
+            }
+            Divider().overlay(Theme.cardBorder).padding(.leading, 52)
+            manageRow(title: "Activity", icon: "list.bullet.rectangle", color: .gray) {
+                ServerActivityView(server: server)
+            }
+            Divider().overlay(Theme.cardBorder).padding(.leading, 52)
+            manageRow(title: "Server Settings", icon: "gearshape.fill", color: .red) {
+                ServerSettingsView(server: server)
+            }
         }
         .cardStyle()
     }

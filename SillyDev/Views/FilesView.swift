@@ -13,12 +13,18 @@ struct FilesView: View {
     @State private var searchText = ""
     @State private var sheet: FilesSheet?
     @State private var fileToDelete: FileObject?
+    @State private var infoMessage: String?
+    @State private var isWorking = false
+    @State private var isSelecting = false
+    @State private var selectedNames: Set<String> = []
 
     private enum FilesSheet: Identifiable {
         case editor(name: String, path: String)
         case newFile
         case newFolder
         case rename(FileObject)
+        case chmod(FileObject)
+        case pull
 
         var id: String {
             switch self {
@@ -26,6 +32,8 @@ struct FilesView: View {
             case .newFile: return "newFile"
             case .newFolder: return "newFolder"
             case .rename(let file): return "rename:\(file.name)"
+            case .chmod(let file): return "chmod:\(file.name)"
+            case .pull: return "pull"
             }
         }
     }
@@ -52,8 +60,17 @@ struct FilesView: View {
                         .padding(.horizontal, 16)
                         .padding(.bottom, 12)
                 }
+                if let infoMessage {
+                    FilesSuccessBanner(message: infoMessage) { self.infoMessage = nil }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+                }
 
                 content
+
+                if isSelecting {
+                    selectionBar
+                }
             }
         }
         .navigationTitle("Files")
@@ -71,6 +88,17 @@ struct FilesView: View {
                         sheet = .newFolder
                     } label: {
                         Label("New Folder", systemImage: "folder.badge.plus")
+                    }
+                    Button {
+                        sheet = .pull
+                    } label: {
+                        Label("Download from URL", systemImage: "arrow.down.circle")
+                    }
+                    Button {
+                        isSelecting = true
+                        selectedNames = []
+                    } label: {
+                        Label("Select to Compress", systemImage: "archivebox")
                     }
                     Divider()
                     Button {
@@ -177,8 +205,18 @@ struct FilesView: View {
 
     private func fileRow(_ file: FileObject) -> some View {
         HStack(spacing: 12) {
+            if isSelecting {
+                Image(systemName: selectedNames.contains(file.name)
+                      ? "checkmark.circle.fill" : "circle")
+                    .foregroundColor(selectedNames.contains(file.name)
+                                     ? Theme.accent : .secondary)
+            }
             Button {
-                open(file)
+                if isSelecting {
+                    toggleSelection(file)
+                } else {
+                    open(file)
+                }
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: iconName(for: file))
@@ -225,6 +263,30 @@ struct FilesView: View {
                 } label: {
                     Label("Rename", systemImage: "textformat")
                 }
+                if file.isFile {
+                    Button {
+                        Task { await copy(file) }
+                    } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                    }
+                }
+                Button {
+                    Task { await compress([file.name]) }
+                } label: {
+                    Label("Compress", systemImage: "archivebox")
+                }
+                if isArchive(file) {
+                    Button {
+                        Task { await decompress(file) }
+                    } label: {
+                        Label("Decompress Here", systemImage: "archivebox.fill")
+                    }
+                }
+                Button {
+                    sheet = .chmod(file)
+                } label: {
+                    Label("Permissions…", systemImage: "lock.fill")
+                }
                 Divider()
                 Button(role: .destructive) {
                     fileToDelete = file
@@ -236,6 +298,7 @@ struct FilesView: View {
                     .foregroundColor(.secondary)
                     .padding(.vertical, 8)
             }
+            .disabled(isWorking)
             .accessibilityLabel("Actions for \(file.name)")
         }
         .padding(.horizontal, 14)
@@ -246,6 +309,25 @@ struct FilesView: View {
                 sheet = .rename(file)
             } label: {
                 Label("Rename", systemImage: "textformat")
+            }
+            if file.isFile {
+                Button {
+                    Task { await copy(file) }
+                } label: {
+                    Label("Copy", systemImage: "doc.on.doc")
+                }
+            }
+            Button {
+                Task { await compress([file.name]) }
+            } label: {
+                Label("Compress", systemImage: "archivebox")
+            }
+            if isArchive(file) {
+                Button {
+                    Task { await decompress(file) }
+                } label: {
+                    Label("Decompress Here", systemImage: "archivebox.fill")
+                }
             }
             Button(role: .destructive) {
                 fileToDelete = file
@@ -309,7 +391,61 @@ struct FilesView: View {
                 )
                 await load()
             }
+        case .chmod(let file):
+            NamePromptView(
+                title: "Permissions",
+                fieldLabel: "Octal mode for \(file.name)",
+                placeholder: "e.g. 755",
+                initialValue: file.modeBits,
+                confirmTitle: "Apply"
+            ) { mode in
+                try await APIClient.shared.chmodFile(
+                    serverId: server.id,
+                    root: directory,
+                    file: file.name,
+                    mode: mode
+                )
+                await load()
+            }
+        case .pull:
+            PullFileView(serverId: server.id, directory: directory) { message in
+                infoMessage = message
+                Task { await load() }
+            }
         }
+    }
+
+    private var selectionBar: some View {
+        HStack(spacing: 12) {
+            Button("Cancel") {
+                isSelecting = false
+                selectedNames = []
+            }
+            .foregroundColor(.secondary)
+            Spacer()
+            Text("\(selectedNames.count) selected")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            Button {
+                Task { await compress(Array(selectedNames).sorted()) }
+            } label: {
+                HStack(spacing: 6) {
+                    if isWorking { ProgressView().tint(.white) }
+                    Label("Compress", systemImage: "archivebox")
+                        .bold()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            }
+            .background(selectedNames.isEmpty || isWorking
+                        ? Color.gray.opacity(0.4) : Theme.accent)
+            .foregroundColor(.white)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .disabled(selectedNames.isEmpty || isWorking)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Theme.card)
     }
 
     // MARK: - Helpers
@@ -387,6 +523,8 @@ struct FilesView: View {
         directory = newDirectory
         files = []
         searchText = ""
+        isSelecting = false
+        selectedNames = []
         errorMessage = nil
         Task { await load() }
     }
@@ -436,6 +574,78 @@ struct FilesView: View {
                 root: directory,
                 files: [file.name]
             )
+            await load()
+        } catch {
+            handle(error)
+        }
+    }
+
+    private func toggleSelection(_ file: FileObject) {
+        if selectedNames.contains(file.name) {
+            selectedNames.remove(file.name)
+        } else {
+            selectedNames.insert(file.name)
+        }
+    }
+
+    private func isArchive(_ file: FileObject) -> Bool {
+        guard file.isFile else { return false }
+        let name = file.name.lowercased()
+        return name.hasSuffix(".zip") || name.hasSuffix(".tar")
+            || name.hasSuffix(".tar.gz") || name.hasSuffix(".tgz")
+            || name.hasSuffix(".tar.xz") || name.hasSuffix(".tar.bz2")
+            || name.hasSuffix(".gz") || name.hasSuffix(".xz")
+            || name.hasSuffix(".bz2") || name.hasSuffix(".7z")
+            || name.hasSuffix(".rar")
+    }
+
+    @MainActor
+    private func compress(_ names: [String]) async {
+        guard !names.isEmpty, !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            let archive = try await APIClient.shared.compressFiles(
+                serverId: server.id, root: directory, files: names
+            )
+            infoMessage = "Created \(archive.name)."
+            errorMessage = nil
+            isSelecting = false
+            selectedNames = []
+            await load()
+        } catch {
+            handle(error)
+        }
+    }
+
+    @MainActor
+    private func decompress(_ file: FileObject) async {
+        guard !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await APIClient.shared.decompressFile(
+                serverId: server.id, root: directory, file: file.name
+            )
+            infoMessage = "Extracted \(file.name) here."
+            errorMessage = nil
+            await load()
+        } catch {
+            handle(error)
+        }
+    }
+
+    @MainActor
+    private func copy(_ file: FileObject) async {
+        guard !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await APIClient.shared.copyFile(
+                serverId: server.id, location: join(directory, file.name)
+            )
+            infoMessage = "Copied \(file.name)."
+            errorMessage = nil
             await load()
         } catch {
             handle(error)
@@ -736,4 +946,152 @@ private struct NamePromptView: View {
 
 private func formatDate(_ date: Date) -> String {
     date.formatted(date: .abbreviated, time: .shortened)
+}
+
+// MARK: - Download from URL (files/pull)
+
+private struct PullFileView: View {
+    let serverId: String
+    let directory: String
+    var onDone: (String) -> Void
+
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var isUrlFocused: Bool
+
+    @State private var urlText = ""
+    @State private var filename = ""
+    @State private var isWorking = false
+    @State private var errorMessage: String?
+
+    private var trimmedUrl: String {
+        urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var isValidUrl: Bool {
+        trimmedUrl.hasPrefix("https://") || trimmedUrl.hasPrefix("http://")
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.background.ignoresSafeArea()
+
+                VStack(alignment: .leading, spacing: 14) {
+                    if let errorMessage {
+                        ErrorBanner(message: errorMessage) { self.errorMessage = nil }
+                    }
+
+                    Text("URL")
+                        .font(.caption.bold())
+                        .foregroundColor(.secondary)
+                    TextField("https://example.com/file.jar", text: $urlText)
+                        .keyboardType(.URL)
+                        .font(.body.monospaced())
+                        .autocorrectionDisabled(true)
+                        .textInputAutocapitalization(.never)
+                        .focused($isUrlFocused)
+                        .padding(14)
+                        .cardStyle()
+
+                    Text("SAVE AS (OPTIONAL)")
+                        .font(.caption.bold())
+                        .foregroundColor(.secondary)
+                    TextField("Leave empty to use the URL's file name", text: $filename)
+                        .font(.body.monospaced())
+                        .autocorrectionDisabled(true)
+                        .textInputAutocapitalization(.never)
+                        .padding(14)
+                        .cardStyle()
+
+                    Text("The server downloads the file into \(directory). Large files can take a while.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+
+                    Button {
+                        Task { await pull() }
+                    } label: {
+                        HStack {
+                            if isWorking { ProgressView().tint(.white) }
+                            Text(isWorking ? "Downloading…" : "Download").bold()
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                    }
+                    .background(isValidUrl && !isWorking
+                                ? Theme.accent : Color.gray.opacity(0.4))
+                    .foregroundColor(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .disabled(!isValidUrl || isWorking)
+
+                    Spacer()
+                }
+                .padding(16)
+            }
+            .navigationTitle("Download from URL")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Cancel") { dismiss() }
+                        .disabled(isWorking)
+                }
+            }
+            .onAppear { isUrlFocused = true }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    @MainActor
+    private func pull() async {
+        guard isValidUrl, !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        let trimmedName = filename.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try await APIClient.shared.pullFile(
+                serverId: serverId, url: trimmedUrl, directory: directory,
+                filename: trimmedName.isEmpty ? nil : trimmedName
+            )
+            onDone("Downloaded into \(directory).")
+            dismiss()
+        } catch {
+            if let apiError = error as? APIError, case .unauthorized = apiError {
+                appState.signOut()
+                return
+            }
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Success banner
+
+private struct FilesSuccessBanner: View {
+    let message: String
+    var onDismiss: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundColor(.green)
+            Text(message)
+                .font(.subheadline)
+                .foregroundColor(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let onDismiss {
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.caption.bold())
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.green.opacity(0.15))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.green.opacity(0.4), lineWidth: 1)
+        )
+    }
 }

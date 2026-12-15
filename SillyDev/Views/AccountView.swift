@@ -51,37 +51,38 @@ struct AccountView: View {
         }
     }
 
+    // Pushed from Home, which provides the NavigationStack — this view
+    // deliberately does not create its own, so the links below push onto
+    // Home's stack.
     var body: some View {
-        NavigationStack {
-            ZStack {
-                Theme.background.ignoresSafeArea()
+        ZStack {
+            Theme.background.ignoresSafeArea()
 
-                VStack(spacing: 0) {
-                    if let errorMessage, account != nil {
-                        ErrorBanner(message: errorMessage) { self.errorMessage = nil }
-                            .padding(.horizontal, 16)
-                            .padding(.top, 12)
-                    }
-                    content
+            VStack(spacing: 0) {
+                if let errorMessage, account != nil {
+                    ErrorBanner(message: errorMessage) { self.errorMessage = nil }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 12)
                 }
+                content
             }
-            .navigationTitle("Account")
-            .confirmationDialog(
-                pendingSignOut?.title ?? "",
-                isPresented: signOutConfirmationBinding,
-                titleVisibility: .visible
-            ) {
-                if let pendingSignOut {
-                    Button(pendingSignOut.confirmTitle, role: .destructive) {
-                        appState.signOut()
-                    }
-                }
-                Button("Cancel", role: .cancel) { pendingSignOut = nil }
-            } message: {
-                Text(pendingSignOut?.message ?? "")
-            }
-            .task { await load() }
         }
+        .navigationTitle("Account")
+        .confirmationDialog(
+            pendingSignOut?.title ?? "",
+            isPresented: signOutConfirmationBinding,
+            titleVisibility: .visible
+        ) {
+            if let pendingSignOut {
+                Button(pendingSignOut.confirmTitle, role: .destructive) {
+                    appState.signOut()
+                }
+            }
+            Button("Cancel", role: .cancel) { pendingSignOut = nil }
+        } message: {
+            Text(pendingSignOut?.message ?? "")
+        }
+        .task { await load() }
     }
 
     // MARK: - Subviews
@@ -95,6 +96,7 @@ struct AccountView: View {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     profileCard(account)
                     detailsCard(account)
+                    exploreCard
                     panelCard
                     aboutCard
                     actionsCard
@@ -198,6 +200,77 @@ struct AccountView: View {
         }
         .padding(16)
         .cardStyle()
+    }
+
+    /// Activity, sessions, email preferences, folders and monitoring.
+    private var exploreCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionHeader("Your Account")
+                .padding(.bottom, 8)
+            exploreRow(
+                systemImage: "clock.arrow.circlepath",
+                title: "Activity",
+                subtitle: "Recent actions on your account"
+            ) { AccountActivityView() }
+            Divider().overlay(Theme.cardBorder)
+            exploreRow(
+                systemImage: "laptopcomputer.and.iphone",
+                title: "Sessions",
+                subtitle: "Browsers signed in to your account"
+            ) { AccountSessionsView() }
+            Divider().overlay(Theme.cardBorder)
+            exploreRow(
+                systemImage: "envelope.fill",
+                title: "Email Preferences",
+                subtitle: "Which emails the panel sends you"
+            ) { NotificationPreferencesView() }
+            Divider().overlay(Theme.cardBorder)
+            exploreRow(
+                systemImage: "folder.fill",
+                title: "Folders",
+                subtitle: "Dashboard folders for your servers"
+            ) { AccountFoldersView() }
+            Divider().overlay(Theme.cardBorder)
+            exploreRow(
+                systemImage: "waveform.path.ecg",
+                title: "Monitoring",
+                subtitle: "Errors, requests and events for your projects"
+            ) { MonitoringView() }
+        }
+        .padding(16)
+        .cardStyle()
+    }
+
+    private func exploreRow<Destination: View>(
+        systemImage: String,
+        title: String,
+        subtitle: String,
+        @ViewBuilder destination: () -> Destination
+    ) -> some View {
+        NavigationLink {
+            destination()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: systemImage)
+                    .foregroundColor(Theme.accentSecondary)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundColor(.primary)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.bold())
+                    .foregroundColor(.secondary)
+            }
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var panelCard: some View {

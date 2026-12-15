@@ -97,7 +97,7 @@ final class APIClient: @unchecked Sendable {
     /// `id` may be the 8-character identifier or the full UUID.
     func server(id: String) async throws -> Server {
         let item: FractalItem<ServerDTO> = try await get(
-            "servers/\(escape(id))",
+            "servers/\(escapeSegment(id))",
             query: [URLQueryItem(name: "include", value: "egg")]
         )
         return item.attributes.model
@@ -106,7 +106,7 @@ final class APIClient: @unchecked Sendable {
     /// `GET /servers/{server}/resources` (cached up to ~20s by the panel).
     func resources(serverId: String) async throws -> ServerResources {
         let item: FractalItem<ResourcesDTO> = try await get(
-            "servers/\(escape(serverId))/resources"
+            "servers/\(escapeSegment(serverId))/resources"
         )
         return item.attributes.model
     }
@@ -139,7 +139,7 @@ final class APIClient: @unchecked Sendable {
     func power(serverId: String, action: PowerAction) async throws {
         try await send(
             method: "POST",
-            path: "servers/\(escape(serverId))/power",
+            path: "servers/\(escapeSegment(serverId))/power",
             jsonBody: ["signal": action.rawValue]
         )
     }
@@ -149,7 +149,7 @@ final class APIClient: @unchecked Sendable {
     func command(serverId: String, command: String) async throws {
         try await send(
             method: "POST",
-            path: "servers/\(escape(serverId))/command",
+            path: "servers/\(escapeSegment(serverId))/command",
             jsonBody: ["command": command]
         )
     }
@@ -158,7 +158,7 @@ final class APIClient: @unchecked Sendable {
     /// `{object: "console_log", attributes: {lines: [...]}}`, oldest first.
     func logs(serverId: String, lines: Int = 100) async throws -> [String] {
         let item: FractalItem<ConsoleLogDTO> = try await get(
-            "servers/\(escape(serverId))/logs",
+            "servers/\(escapeSegment(serverId))/logs",
             query: [URLQueryItem(name: "lines", value: String(min(max(lines, 1), 100)))]
         )
         return item.attributes.lines
@@ -172,7 +172,7 @@ final class APIClient: @unchecked Sendable {
     /// limited to 5 requests/minute per server.
     func websocketCredentials(serverId: String) async throws -> (url: String, token: String) {
         let response: WebsocketCredentialsResponse = try await get(
-            "servers/\(escape(serverId))/websocket"
+            "servers/\(escapeSegment(serverId))/websocket"
         )
         return (url: response.data.socket, token: response.data.token)
     }
@@ -182,7 +182,7 @@ final class APIClient: @unchecked Sendable {
     /// `GET /servers/{server}/files/list?directory=<dir>` (not paginated).
     func files(serverId: String, directory: String) async throws -> [FileObject] {
         let list: FractalList<FileObjectDTO> = try await get(
-            "servers/\(escape(serverId))/files/list",
+            "servers/\(escapeSegment(serverId))/files/list",
             query: [URLQueryItem(name: "directory", value: directory)]
         )
         return list.data.map { $0.attributes.model }
@@ -193,7 +193,7 @@ final class APIClient: @unchecked Sendable {
     func fileContents(serverId: String, file: String) async throws -> String {
         let data = try await perform(
             method: "GET",
-            path: "servers/\(escape(serverId))/files/contents",
+            path: "servers/\(escapeSegment(serverId))/files/contents",
             query: [URLQueryItem(name: "file", value: file)]
         )
         return String(decoding: data, as: UTF8.self)
@@ -205,7 +205,7 @@ final class APIClient: @unchecked Sendable {
     func writeFile(serverId: String, file: String, contents: String) async throws {
         _ = try await perform(
             method: "POST",
-            path: "servers/\(escape(serverId))/files/write",
+            path: "servers/\(escapeSegment(serverId))/files/write",
             query: [URLQueryItem(name: "file", value: file)],
             body: Data(contents.utf8),
             contentType: "text/plain; charset=utf-8"
@@ -218,7 +218,7 @@ final class APIClient: @unchecked Sendable {
     func renameFile(serverId: String, root: String, from: String, to: String) async throws {
         try await send(
             method: "PUT",
-            path: "servers/\(escape(serverId))/files/rename",
+            path: "servers/\(escapeSegment(serverId))/files/rename",
             jsonBody: RenameRequest(root: root, files: [.init(from: from, to: to)])
         )
     }
@@ -229,7 +229,7 @@ final class APIClient: @unchecked Sendable {
     func deleteFiles(serverId: String, root: String, files: [String]) async throws {
         try await send(
             method: "POST",
-            path: "servers/\(escape(serverId))/files/delete",
+            path: "servers/\(escapeSegment(serverId))/files/delete",
             jsonBody: DeleteFilesRequest(root: root, files: files)
         )
     }
@@ -240,7 +240,7 @@ final class APIClient: @unchecked Sendable {
     func createFolder(serverId: String, root: String, name: String) async throws {
         try await send(
             method: "POST",
-            path: "servers/\(escape(serverId))/files/create-folder",
+            path: "servers/\(escapeSegment(serverId))/files/create-folder",
             jsonBody: CreateFolderRequest(root: root, name: name)
         )
     }
@@ -250,7 +250,7 @@ final class APIClient: @unchecked Sendable {
     /// `GET /servers/{server}/backups?per_page=50` (50 is the max page).
     func backups(serverId: String) async throws -> [Backup] {
         let list: FractalList<BackupDTO> = try await get(
-            "servers/\(escape(serverId))/backups",
+            "servers/\(escapeSegment(serverId))/backups",
             query: [URLQueryItem(name: "per_page", value: "50")]
         )
         return list.data.map { $0.attributes.model }
@@ -262,7 +262,7 @@ final class APIClient: @unchecked Sendable {
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         try await send(
             method: "POST",
-            path: "servers/\(escape(serverId))/backups",
+            path: "servers/\(escapeSegment(serverId))/backups",
             jsonBody: CreateBackupRequest(name: (trimmed?.isEmpty == true) ? nil : trimmed)
         )
     }
@@ -283,7 +283,7 @@ final class APIClient: @unchecked Sendable {
     func restoreBackup(serverId: String, backupUuid: String, truncate: Bool) async throws {
         try await send(
             method: "POST",
-            path: "servers/\(escape(serverId))/backups/\(escape(backupUuid))/restore",
+            path: "servers/\(escapeSegment(serverId))/backups/\(escapeSegment(backupUuid))/restore",
             jsonBody: RestoreBackupRequest(truncate: truncate)
         )
     }
@@ -293,7 +293,7 @@ final class APIClient: @unchecked Sendable {
     func deleteBackup(serverId: String, backupUuid: String) async throws {
         try await send(
             method: "DELETE",
-            path: "servers/\(escape(serverId))/backups/\(escape(backupUuid))"
+            path: "servers/\(escapeSegment(serverId))/backups/\(escapeSegment(backupUuid))"
         )
     }
 
@@ -302,7 +302,7 @@ final class APIClient: @unchecked Sendable {
     /// `GET /servers/{server}/schedules?per_page=100`.
     func schedules(serverId: String) async throws -> [Schedule] {
         let list: FractalList<ScheduleDTO> = try await get(
-            "servers/\(escape(serverId))/schedules",
+            "servers/\(escapeSegment(serverId))/schedules",
             query: [URLQueryItem(name: "per_page", value: "100")]
         )
         return list.data.map { $0.attributes.model }
@@ -313,7 +313,7 @@ final class APIClient: @unchecked Sendable {
     func executeSchedule(serverId: String, scheduleId: Int) async throws {
         try await send(
             method: "POST",
-            path: "servers/\(escape(serverId))/schedules/\(scheduleId)/execute"
+            path: "servers/\(escapeSegment(serverId))/schedules/\(scheduleId)/execute"
         )
     }
 
@@ -325,7 +325,7 @@ final class APIClient: @unchecked Sendable {
     /// with only `is_active` changed.
     func setScheduleActive(serverId: String, scheduleId: Int, active: Bool) async throws {
         let item: FractalItem<ScheduleDTO> = try await get(
-            "servers/\(escape(serverId))/schedules/\(scheduleId)"
+            "servers/\(escapeSegment(serverId))/schedules/\(scheduleId)"
         )
         let current = item.attributes.model
         let body = ScheduleRequest(
@@ -342,7 +342,7 @@ final class APIClient: @unchecked Sendable {
         )
         try await send(
             method: "POST",
-            path: "servers/\(escape(serverId))/schedules/\(scheduleId)",
+            path: "servers/\(escapeSegment(serverId))/schedules/\(scheduleId)",
             jsonBody: body
         )
     }
@@ -353,7 +353,7 @@ final class APIClient: @unchecked Sendable {
     /// `meta.startup_command` (the command with values filled in).
     func startup(serverId: String) async throws -> (command: String, variables: [StartupVariable]) {
         let response: StartupResponse = try await get(
-            "servers/\(escape(serverId))/startup"
+            "servers/\(escapeSegment(serverId))/startup"
         )
         return (
             command: response.meta?.startupCommand ?? "",
@@ -367,7 +367,7 @@ final class APIClient: @unchecked Sendable {
     func updateStartupVariable(serverId: String, key: String, value: String) async throws {
         try await send(
             method: "PUT",
-            path: "servers/\(escape(serverId))/startup/variable",
+            path: "servers/\(escapeSegment(serverId))/startup/variable",
             jsonBody: UpdateVariableRequest(key: key, value: value)
         )
     }
@@ -377,7 +377,7 @@ final class APIClient: @unchecked Sendable {
     /// `GET /servers/{server}/network/allocations?per_page=100`.
     func allocations(serverId: String) async throws -> [Allocation] {
         let list: FractalList<AllocationDTO> = try await get(
-            "servers/\(escape(serverId))/network/allocations",
+            "servers/\(escapeSegment(serverId))/network/allocations",
             query: [URLQueryItem(name: "per_page", value: "100")]
         )
         return list.data.map { $0.attributes.model }
@@ -386,7 +386,7 @@ final class APIClient: @unchecked Sendable {
     // MARK: - Request plumbing
 
     /// Percent-escapes a single path segment (server id, backup uuid...).
-    private func escape(_ segment: String) -> String {
+    func escapeSegment(_ segment: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         return segment.addingPercentEncoding(withAllowedCharacters: allowed) ?? segment
@@ -406,7 +406,7 @@ final class APIClient: @unchecked Sendable {
             // unescaped, which the server would read as a space in file
             // paths and directory names.
             components.percentEncodedQuery = query
-                .map { "\(escape($0.name))=\(escape($0.value ?? ""))" }
+                .map { "\(escapeSegment($0.name))=\(escapeSegment($0.value ?? ""))" }
                 .joined(separator: "&")
         }
         guard let url = components.url else {
@@ -433,7 +433,7 @@ final class APIClient: @unchecked Sendable {
     /// header), other failures → `.server` using the Fractal error body,
     /// transport failures → `.network`. Cancellation is rethrown as-is.
     @discardableResult
-    private func perform(method: String, path: String,
+    func perform(method: String, path: String,
                          query: [URLQueryItem] = [], body: Data? = nil,
                          contentType: String? = nil) async throws -> Data {
         let request = try makeRequest(method: method, path: path, query: query,
@@ -473,18 +473,18 @@ final class APIClient: @unchecked Sendable {
         )
     }
 
-    private func get<T: Decodable>(_ path: String,
+    func get<T: Decodable>(_ path: String,
                                    query: [URLQueryItem] = []) async throws -> T {
         let data = try await perform(method: "GET", path: path, query: query)
         return try decode(data)
     }
 
     /// Sends a request whose response body (if any) is ignored.
-    private func send(method: String, path: String) async throws {
+    func send(method: String, path: String) async throws {
         _ = try await perform(method: method, path: path)
     }
 
-    private func send<Body: Encodable>(method: String, path: String,
+    func send<Body: Encodable>(method: String, path: String,
                                        jsonBody: Body) async throws {
         let data: Data
         do {
@@ -496,7 +496,7 @@ final class APIClient: @unchecked Sendable {
                               contentType: "application/json")
     }
 
-    private func decode<T: Decodable>(_ data: Data) throws -> T {
+    func decode<T: Decodable>(_ data: Data) throws -> T {
         do {
             return try Self.decoder.decode(T.self, from: data)
         } catch {
@@ -506,7 +506,7 @@ final class APIClient: @unchecked Sendable {
 
     /// Dates arrive as ISO-8601 with offset, e.g. "2026-10-10T12:00:00+00:00"
     /// (fractional seconds tolerated too).
-    private static let decoder: JSONDecoder = {
+    static let decoder: JSONDecoder = {
         let plain = ISO8601DateFormatter()
         plain.formatOptions = [.withInternetDateTime]
         let fractional = ISO8601DateFormatter()
@@ -530,11 +530,11 @@ final class APIClient: @unchecked Sendable {
 
 // MARK: - Wire DTOs (private)
 
-private struct FractalItem<Attributes: Decodable>: Decodable {
+struct FractalItem<Attributes: Decodable>: Decodable {
     let attributes: Attributes
 }
 
-private struct FractalList<Attributes: Decodable>: Decodable {
+struct FractalList<Attributes: Decodable>: Decodable {
     let data: [FractalItem<Attributes>]
     // `meta.pagination` is intentionally not decoded: the spec's examples
     // show `links` as both [] and an object, and nothing here needs it.

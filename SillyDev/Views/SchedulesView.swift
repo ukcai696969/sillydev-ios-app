@@ -13,6 +13,21 @@ struct SchedulesView: View {
     /// keyed by schedule id.
     @State private var activeOverrides: [Int: Bool] = [:]
     @State private var busyScheduleIds: Set<Int> = []
+    @State private var tasksBySchedule: [Int: [ScheduleTask]] = [:]
+    @State private var sheet: ScheduleSheet?
+    @State private var scheduleToDelete: Schedule?
+
+    private enum ScheduleSheet: Identifiable {
+        case create
+        case addTask(Schedule)
+
+        var id: String {
+            switch self {
+            case .create: return "create"
+            case .addTask(let schedule): return "addTask:\(schedule.id)"
+            }
+        }
+    }
 
     var body: some View {
         ZStack {
@@ -34,6 +49,44 @@ struct SchedulesView: View {
         }
         .navigationTitle("Schedules")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    sheet = .create
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                }
+                .accessibilityLabel("Create schedule")
+            }
+        }
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .create:
+                CreateScheduleView(server: server) { message in
+                    infoMessage = message
+                    Task { await load() }
+                }
+            case .addTask(let schedule):
+                CreateScheduleTaskView(server: server, schedule: schedule) { message in
+                    infoMessage = message
+                    Task { await load() }
+                }
+            }
+        }
+        .confirmationDialog(
+            "Delete \(scheduleToDelete?.name ?? "schedule")?",
+            isPresented: deleteScheduleBinding,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Schedule", role: .destructive) {
+                if let scheduleToDelete {
+                    Task { await deleteSchedule(scheduleToDelete) }
+                }
+            }
+            Button("Cancel", role: .cancel) { scheduleToDelete = nil }
+        } message: {
+            Text("The schedule and all of its tasks will be deleted.")
+        }
         .task { await load() }
     }
 
@@ -48,7 +101,7 @@ struct SchedulesView: View {
                 EmptyStateView(
                     systemImage: "calendar.badge.clock",
                     title: "No schedules",
-                    message: "Schedules run commands, power actions and backups automatically. Create one for \(server.name) in the panel, then pull to refresh."
+                    message: "Schedules run commands, power actions and backups automatically. Tap + to create one for \(server.name)."
                 )
                 .padding(.top, 40)
             }
@@ -130,6 +183,37 @@ struct SchedulesView: View {
                 .foregroundColor(.red)
             }
 
+            tasksSection(schedule, isBusy: isBusy)
+
+            HStack(spacing: 10) {
+                Button {
+                    sheet = .addTask(schedule)
+                } label: {
+                    Label("Add Task", systemImage: "plus")
+                        .font(.subheadline.bold())
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                }
+                .background(Color.white.opacity(0.08))
+                .foregroundColor(.primary)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .disabled(isBusy)
+
+                Button(role: .destructive) {
+                    scheduleToDelete = schedule
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.subheadline.bold())
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 14)
+                }
+                .background(Color.red.opacity(0.15))
+                .foregroundColor(.red)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .disabled(isBusy)
+                .accessibilityLabel("Delete \(schedule.name)")
+            }
+
             Button {
                 Task { await runNow(schedule) }
             } label: {
@@ -153,6 +237,84 @@ struct SchedulesView: View {
         .padding(14)
         .cardStyle()
         .opacity(isActive ? 1 : 0.75)
+    }
+
+    @ViewBuilder
+    private func tasksSection(_ schedule: Schedule, isBusy: Bool) -> some View {
+        let tasks = tasksBySchedule[schedule.id] ?? []
+        if tasks.isEmpty {
+            Text("No tasks yet — add one below.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("TASKS")
+                    .font(.caption2.bold())
+                    .foregroundColor(.secondary)
+                ForEach(tasks) { task in
+                    HStack(spacing: 8) {
+                        Image(systemName: taskIcon(task.action))
+                            .font(.caption)
+                            .foregroundColor(Theme.accentSecondary)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(task.summary)
+                                .font(.caption)
+                                .foregroundColor(.primary)
+                                .lineLimit(2)
+                            Text(taskDetail(task))
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Menu {
+                            Button(role: .destructive) {
+                                Task { await deleteTask(task, from: schedule) }
+                            } label: {
+                                Label("Delete Task", systemImage: "trash")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .foregroundColor(.secondary)
+                        }
+                        .disabled(isBusy)
+                        .accessibilityLabel("Actions for task \(task.sequenceId)")
+                    }
+                    .padding(8)
+                    .background(Color.white.opacity(0.05))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+            }
+        }
+    }
+
+    private func taskIcon(_ action: String) -> String {
+        switch action {
+        case "command": return "terminal.fill"
+        case "power": return "power"
+        case "backup": return "archivebox.fill"
+        default: return "list.bullet"
+        }
+    }
+
+    private func taskDetail(_ task: ScheduleTask) -> String {
+        var parts = ["#\(task.sequenceId)"]
+        if task.timeOffset > 0 {
+            parts.append("waits \(task.timeOffset)s")
+        }
+        if task.continueOnFailure {
+            parts.append("continues on failure")
+        }
+        if task.isQueued {
+            parts.append("queued")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var deleteScheduleBinding: Binding<Bool> {
+        Binding(
+            get: { scheduleToDelete != nil },
+            set: { if !$0 { scheduleToDelete = nil } }
+        )
     }
 
     private func runTime(label: String, date: Date?, fallback: String) -> some View {
@@ -281,6 +443,7 @@ struct SchedulesView: View {
             }
             activeOverrides = [:]
             errorMessage = nil
+            await loadTasks(for: schedules)
         } catch {
             handle(error)
         }
@@ -318,6 +481,55 @@ struct SchedulesView: View {
                 scheduleId: schedule.id
             )
             infoMessage = "\"\(schedule.name)\" has been queued to run now."
+            errorMessage = nil
+            await load()
+        } catch {
+            handle(error)
+        }
+    }
+
+    @MainActor
+    private func loadTasks(for schedules: [Schedule]) async {
+        var loaded: [Int: [ScheduleTask]] = [:]
+        for schedule in schedules {
+            // Best-effort per schedule; a failure just shows no tasks.
+            if let tasks = try? await APIClient.shared.scheduleTasks(
+                serverId: server.id, scheduleId: schedule.id
+            ) {
+                loaded[schedule.id] = tasks
+            }
+        }
+        tasksBySchedule = loaded
+    }
+
+    @MainActor
+    private func deleteTask(_ task: ScheduleTask, from schedule: Schedule) async {
+        guard !busyScheduleIds.contains(schedule.id) else { return }
+        busyScheduleIds.insert(schedule.id)
+        defer { busyScheduleIds.remove(schedule.id) }
+        do {
+            try await APIClient.shared.deleteScheduleTask(
+                serverId: server.id, scheduleId: schedule.id, taskId: task.id
+            )
+            infoMessage = "Task deleted from \"\(schedule.name)\"."
+            errorMessage = nil
+            await load()
+        } catch {
+            handle(error)
+        }
+    }
+
+    @MainActor
+    private func deleteSchedule(_ schedule: Schedule) async {
+        scheduleToDelete = nil
+        guard !busyScheduleIds.contains(schedule.id) else { return }
+        busyScheduleIds.insert(schedule.id)
+        defer { busyScheduleIds.remove(schedule.id) }
+        do {
+            try await APIClient.shared.deleteSchedule(
+                serverId: server.id, scheduleId: schedule.id
+            )
+            infoMessage = "\"\(schedule.name)\" deleted."
             errorMessage = nil
             await load()
         } catch {
@@ -369,4 +581,340 @@ private struct SuccessBanner: View {
 
 private func formatDate(_ date: Date) -> String {
     date.formatted(date: .abbreviated, time: .shortened)
+}
+
+// MARK: - Create schedule
+
+private struct CreateScheduleView: View {
+    let server: Server
+    var onCreated: (String) -> Void
+
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name = ""
+    @State private var minute = "0"
+    @State private var hour = "0"
+    @State private var dayOfMonth = "*"
+    @State private var month = "*"
+    @State private var dayOfWeek = "*"
+    @State private var isActive = true
+    @State private var onlyWhenOnline = false
+    @State private var notifyOnFailure = false
+    @State private var useLocalTimezone = true
+    @State private var isWorking = false
+    @State private var errorMessage: String?
+
+    private var trimmedName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var cronFields: [String] {
+        [minute, hour, dayOfMonth, month, dayOfWeek]
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    private var canCreate: Bool {
+        !isWorking && !trimmedName.isEmpty
+            && cronFields.allSatisfy { !$0.isEmpty }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.background.ignoresSafeArea()
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if let errorMessage {
+                            ErrorBanner(message: errorMessage) { self.errorMessage = nil }
+                        }
+
+                        fieldLabel("Name")
+                        TextField("e.g. Nightly restart", text: $name)
+                            .padding(14)
+                            .cardStyle()
+
+                        fieldLabel("When (cron)")
+                        VStack(spacing: 10) {
+                            cronField("Minute", text: $minute, hint: "0–59, */5, 0,30")
+                            cronField("Hour", text: $hour, hint: "0–23")
+                            cronField("Day of month", text: $dayOfMonth, hint: "1–31 or *")
+                            cronField("Month", text: $month, hint: "1–12 or *")
+                            cronField("Day of week", text: $dayOfWeek, hint: "0–7 (0 = Sunday) or *")
+                        }
+                        .padding(14)
+                        .cardStyle()
+
+                        Text("Runs: \(cronFields.joined(separator: " "))\(useLocalTimezone ? " (\(TimeZone.current.identifier))" : " (UTC)")")
+                            .font(.caption.monospaced())
+                            .foregroundColor(.secondary)
+
+                        VStack(spacing: 10) {
+                            Toggle("Active", isOn: $isActive).tint(Theme.accent)
+                            Toggle("Only when server is online", isOn: $onlyWhenOnline)
+                                .tint(Theme.accent)
+                            Toggle("Email me if a task fails", isOn: $notifyOnFailure)
+                                .tint(Theme.accent)
+                            Toggle("Use my timezone (\(TimeZone.current.identifier))",
+                                   isOn: $useLocalTimezone)
+                                .tint(Theme.accent)
+                        }
+                        .padding(14)
+                        .cardStyle()
+
+                        Text("The schedule is created with no tasks — add tasks to it afterwards from the schedules list.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+
+                        Button {
+                            Task { await create() }
+                        } label: {
+                            HStack {
+                                if isWorking { ProgressView().tint(.white) }
+                                Text("Create Schedule").bold()
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                        }
+                        .background(canCreate ? Theme.accent : Color.gray.opacity(0.4))
+                        .foregroundColor(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .disabled(!canCreate)
+                    }
+                    .padding(16)
+                }
+            }
+            .navigationTitle("New Schedule")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Cancel") { dismiss() }
+                        .disabled(isWorking)
+                }
+            }
+        }
+    }
+
+    private func fieldLabel(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.caption.bold())
+            .foregroundColor(.secondary)
+    }
+
+    private func cronField(_ label: String, text: Binding<String>, hint: String) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(label)
+                    .font(.subheadline)
+                Text(hint)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+            TextField("*", text: text)
+                .font(.body.monospaced())
+                .multilineTextAlignment(.trailing)
+                .autocorrectionDisabled(true)
+                .textInputAutocapitalization(.never)
+                .frame(width: 90)
+                .padding(8)
+                .background(Color.white.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+    }
+
+    @MainActor
+    private func create() async {
+        guard canCreate else { return }
+        isWorking = true
+        defer { isWorking = false }
+        let fields = cronFields
+        do {
+            let created = try await APIClient.shared.createSchedule(
+                serverId: server.id, name: trimmedName,
+                minute: fields[0], hour: fields[1], dayOfMonth: fields[2],
+                month: fields[3], dayOfWeek: fields[4],
+                isActive: isActive, onlyWhenOnline: onlyWhenOnline,
+                timezone: useLocalTimezone ? TimeZone.current.identifier : nil,
+                notifyOnFailure: notifyOnFailure
+            )
+            onCreated("\"\(created.name)\" created. Add tasks to it below.")
+            dismiss()
+        } catch {
+            if let apiError = error as? APIError, case .unauthorized = apiError {
+                appState.signOut()
+                return
+            }
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Add schedule task
+
+private struct CreateScheduleTaskView: View {
+    let server: Server
+    let schedule: Schedule
+    var onCreated: (String) -> Void
+
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var action = "command"
+    @State private var command = ""
+    @State private var powerSignal = "restart"
+    @State private var backupIgnoredFiles = ""
+    @State private var timeOffsetText = "0"
+    @State private var continueOnFailure = false
+    @State private var isWorking = false
+    @State private var errorMessage: String?
+
+    private var payload: String? {
+        switch action {
+        case "command":
+            let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        case "power":
+            return powerSignal
+        default:
+            let trimmed = backupIgnoredFiles
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+    }
+
+    private var canCreate: Bool {
+        if isWorking { return false }
+        if action == "command" { return payload != nil }
+        return true
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.background.ignoresSafeArea()
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if let errorMessage {
+                            ErrorBanner(message: errorMessage) { self.errorMessage = nil }
+                        }
+
+                        Text("Adding to \"\(schedule.name)\"")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+
+                        Picker("Action", selection: $action) {
+                            Text("Command").tag("command")
+                            Text("Power").tag("power")
+                            Text("Backup").tag("backup")
+                        }
+                        .pickerStyle(.segmented)
+
+                        if action == "command" {
+                            TextField("Console command, e.g. say Restarting soon",
+                                      text: $command)
+                                .font(.body.monospaced())
+                                .autocorrectionDisabled(true)
+                                .textInputAutocapitalization(.never)
+                                .padding(14)
+                                .cardStyle()
+                        } else if action == "power" {
+                            Picker("Power action", selection: $powerSignal) {
+                                Text("Start").tag("start")
+                                Text("Stop").tag("stop")
+                                Text("Restart").tag("restart")
+                                Text("Kill").tag("kill")
+                            }
+                            .pickerStyle(.segmented)
+                        } else {
+                            TextField("Files to leave out (optional)", text: $backupIgnoredFiles)
+                                .font(.body.monospaced())
+                                .autocorrectionDisabled(true)
+                                .textInputAutocapitalization(.never)
+                                .padding(14)
+                                .cardStyle()
+                            Text("One pattern per line, like a .gitignore. Leave empty to back up everything.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Wait before running")
+                                    .font(.subheadline)
+                                Text("Seconds after the previous task")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            TextField("0", text: $timeOffsetText)
+                                .keyboardType(.numberPad)
+                                .font(.body.monospaced())
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 80)
+                                .padding(8)
+                                .background(Color.white.opacity(0.06))
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .padding(14)
+                        .cardStyle()
+
+                        Toggle("Continue if this task fails", isOn: $continueOnFailure)
+                            .tint(Theme.accent)
+                            .padding(14)
+                            .cardStyle()
+
+                        Button {
+                            Task { await create() }
+                        } label: {
+                            HStack {
+                                if isWorking { ProgressView().tint(.white) }
+                                Text("Add Task").bold()
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                        }
+                        .background(canCreate ? Theme.accent : Color.gray.opacity(0.4))
+                        .foregroundColor(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .disabled(!canCreate)
+                    }
+                    .padding(16)
+                }
+            }
+            .navigationTitle("Add Task")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Cancel") { dismiss() }
+                        .disabled(isWorking)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func create() async {
+        guard canCreate else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await APIClient.shared.createScheduleTask(
+                serverId: server.id, scheduleId: schedule.id,
+                action: action, payload: payload,
+                timeOffset: Int(timeOffsetText) ?? 0,
+                continueOnFailure: continueOnFailure
+            )
+            onCreated("Task added to \"\(schedule.name)\".")
+            dismiss()
+        } catch {
+            if let apiError = error as? APIError, case .unauthorized = apiError {
+                appState.signOut()
+                return
+            }
+            errorMessage = error.localizedDescription
+        }
+    }
 }

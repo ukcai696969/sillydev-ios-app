@@ -5,19 +5,39 @@ servers from your phone. No Mac needed: GitHub Actions builds the IPA,
 you sign it with your online signer, and install it on your iPhone —
 the same flow as the Facet fork.
 
-## Features
+## Features (v2.0)
 
+Bottom tabs matching the SillyDev mobile web: **Home / Servers / Databases / Billing**,
+dark purple theme throughout.
+
+- **Home dashboard**: account greeting, credit balance, server counts
+  (total/running/offline), quick actions, recent servers
 - Sign in with a panel API key (`sdevc_…`), stored in the iOS Keychain
-- See your servers and their status (running / offline / starting)
-- Live resource usage (CPU, RAM, disk, network) where the panel reports it
-- Power actions: start, stop, restart, kill
-- Live server console (websocket, with REST fallback) with command input
-- File manager: browse, view/edit text files, rename, delete, create folders/files
+- **Servers**: status, live resources (CPU/RAM/disk/network + sparklines),
+  power actions (start/stop/restart/kill), live console (websocket + REST
+  fallback) with command input
+- **Create server** (free): runtime/version picker from the panel's
+  server-creation options; paid servers via Billing checkout
+- File manager: browse, view/edit, rename, delete, create folders/files,
+  compress/decompress/copy, chmod, download-from-URL (pull)
 - Backups: create, restore, delete
-- Schedules: view, enable/disable, run now
-- Startup command + editable startup variables
-- Account tab, sign out / change API key
-- Dark, terminal-style UI built for quick checks on the go
+- Schedules: create, enable/disable, run now, add/delete tasks
+  (command/power/backup)
+- Startup command + editable variables; rename server, change Docker
+  image, reinstall, alert settings (email/webhook)
+- Subusers: list, add by email, edit permissions, remove
+- Addresses (allocations): add, make primary, notes, delete
+- Server activity + history charts
+- **Databases**: list/create/delete (MariaDB/Postgres/Valkey), connection
+  details + copy, rotate password, read-only login, backups
+  (create/restore/pin/download-share), plan upgrades
+- **Billing**: balance + on-its-way, paid plans with monthly/yearly toggle,
+  order/upgrade via Stripe Checkout in Safari (no card details in-app),
+  subscriptions cancel/resume/interval/plan change, credit activity
+  history/pending
+- **Account** (from Home): profile, activity, sessions, email preferences,
+  folders, monitoring projects (read-only overview/issues/metrics/events),
+  sign out / change API key
 
 ## How it works (the short version)
 
